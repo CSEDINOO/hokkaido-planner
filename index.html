@@ -574,6 +574,10 @@ rounded-xl p-3 text-sm text-slate-600 outline-none">
                             if (typeof item.isNoteExpanded === 'undefined') {
                                 item.isNoteExpanded = false;
                             }
+                            // 修正：確保所有 transportType 都有預設值，避免錯誤
+                            if (typeof item.transportType === 'undefined') {
+                                item.transportType = 'walk';
+                            }
                         });
                     });
                 }
@@ -662,4 +666,463 @@ rounded-xl p-3 text-sm text-slate-600 outline-none">
     ];
 
     const weatherData = [
-        { condition: 'snow', temp: '-2/
+        { condition: 'snow', temp: '-2/5', feel: 1 },
+        { condition: 'snow', temp: '0/8', feel: 3 },
+        { condition: 'cloudy', temp: '1/10', feel: 5 },
+        { condition: 'snow', temp: '-1/5', feel: 0 },
+        { condition: 'cloudy', temp: '0/7', feel: 2 }
+    ];
+
+    const defaultExpensesData = [
+        { name: '機票 (TWD)', date: '2025-11-01', amount: 35000, category: 'transport', payment: 'card' },
+        { name: 'JR Pass 三日券', date: '2026-01-02', amount: 15000, category: 'ticket', payment: 'cash' },
+        { name: '湯咖哩午餐', date: '2026-01-04', amount: 3200, category: 'food', payment: 'cash' },
+        { name: '函館東急stay (2晚)', date: '2025-12-05', amount: 55000, category: 'stay', payment: 'card' },
+        { name: '札幌薄野舒適 (3晚)', date: '2025-12-05', amount: 75000, category: 'stay', payment: 'card' },
+        { name: '小丑漢堡晚餐', date: '2026-01-02', amount: 2500, category: 'food', payment: 'cash' },
+    ];
+    
+    // 住宿資訊 (已更新) - 為了簡潔將其移至此處
+    const hotels = [
+        { name: '函館東急stay 早市飯店 燈之湯', date: '1/2 - 1/3', address: '函館市大手町22-1', phone: '+81-138-24-1091' },
+        { name: '札幌薄野舒適', date: '1/3 - 1/6', address: '札幌市中央区南七条西1丁目', phone: '+81-11-530-3211' }
+    ];
+
+
+    createApp({
+        setup() {
+            const currentTab = ref('itinerary');
+            const selectedDateIndex = ref(0);
+            
+            // --- 1. 載入 Local Storage 或預設資料 ---
+            const itineraryState = reactive(loadData('itineraryState', defaultItineraryData));
+            const shoppingList = ref(loadData('shoppingList', []));
+            const expenses = ref(loadData('expenses', defaultExpensesData));
+            
+            // --- 2. 監聽資料變動並自動儲存 ---
+            watch(itineraryState, (newVal) => {
+                saveData('itineraryState', newVal);
+            }, { deep: true });
+
+            watch(shoppingList, (newVal) => {
+                saveData('shoppingList', newVal);
+            }, { deep: true });
+
+            watch(expenses, (newVal) => {
+                saveData('expenses', newVal);
+            }, { deep: true });
+            
+            
+            // Modal 狀態 (修正點：確保所有 Modal 狀態初始值為 false)
+            const showShoppingModal = ref(false);
+            const showExpenseModal = ref(false);
+            const showItineraryModal = ref(false); 
+            const showEditItineraryModal = ref(false); // <--- 確保初始值為 false
+
+            const currencyInput = ref(1000);
+            const exchangeRate = 0.215; 
+            
+            // 匯率換算
+            const calculateCurrency = () => {};
+
+            const currencyResult = computed(() => {
+                if (currencyInput.value) {
+                    return formatNumber(currencyInput.value * exchangeRate);
+                }
+                return '0.00';
+            });
+            
+            // 記帳相關
+            const newExpense = reactive({
+                date: new Date().toISOString().slice(0, 10),
+                category: 'food',
+                name: '',
+                amount: null,
+                payment: 'cash'
+            });
+
+            const addExpense = () => {
+                if (!newExpense.name || !newExpense.amount) {
+                    alert('請填寫名稱與金額');
+                    return;
+                }
+                expenses.value.push({
+                    name: newExpense.name,
+                    date: newExpense.date,
+                    amount: Number(newExpense.amount),
+                    category: newExpense.category,
+                    payment: newExpense.payment
+                });
+                
+                // 重設表單並關閉
+                Object.assign(newExpense, {
+                    name: '', amount: null, date: new Date().toISOString().slice(0, 10)
+                });
+                showExpenseModal.value = false;
+            };
+
+            const removeExpense = (index) => {
+                expenses.value.splice(index, 1);
+            };
+
+            // 購物清單相關
+            const newShoppingItem = reactive({
+                name: '',
+                image: ''
+            });
+
+            const handleImageUpload = (event) => {
+                const file = event.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        newShoppingItem.image = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                }
+            };
+
+            const addShoppingItem = () => {
+                if (!newShoppingItem.name) {
+                    alert('請填寫商品名稱');
+                    return;
+                }
+                shoppingList.value.push({
+                    name: newShoppingItem.name,
+                    image: newShoppingItem.image
+                });
+                // 重設並關閉
+                Object.assign(newShoppingItem, { name: '', image: '' });
+                showShoppingModal.value = false;
+            };
+            
+            const removeShoppingItem = (index) => {
+                shoppingList.value.splice(index, 1);
+            };
+
+
+            // 行程相關
+            const dates = computed(() => {
+                // 使用 2026 年來計算星期幾
+                const list = itineraryState.map((day, index) => {
+                    // 使用 2026 作為年份基數
+                    const fullDateStr = `2026/${day.date}`; 
+                    const parts = day.date.split('/');
+                    // 使用 UTC 來避免創建 Date 物件時的時區偏移問題
+                    const dCorrect = new Date(Date.UTC(2026, parseInt(parts[0]) - 1, parseInt(parts[1])));
+
+                    return {
+                        ...day,
+                        dayNumber: index + 1,
+                        date: day.date.split('/')[1],
+                        weekday: ['日', '一', '二', '三', '四', '五', '六'][dCorrect.getUTCDay()]
+                    };
+                });
+                return list;
+            });
+
+            const currentItinerary = computed(() => {
+                return itineraryState[selectedDateIndex.value].items; // 改用 itineraryState
+            });
+
+            // 新增行程項目
+            const newItineraryItem = reactive({
+                name: '',
+                address: '',
+                category: 'viewpoint', 
+                startTime: '12:00', 
+                note: '', // 預設新增的也包含 note
+            });
+
+            const addItineraryItem = () => {
+                if (!newItineraryItem.name) {
+                    alert('請輸入行程名稱');
+                    return; 
+                }
+                
+                // 建立一個簡單的新項目
+                const newItem = {
+                    id: Date.now(), // 用時間戳記作為唯一 ID
+                    startTime: newItineraryItem.startTime || '', 
+                    category: newItineraryItem.category || 'viewpoint', 
+                    name: newItineraryItem.name,
+                    address: newItineraryItem.address,
+                    note: newItineraryItem.note,
+                    hours: '待定', // 預設值
+                    price: '待定', // 預設值
+                    travelTime: '',
+                    transportType: 'walk',
+                    isNoteExpanded: false
+                };
+                
+                // 加入到目前選中的日期
+                const items = itineraryState[selectedDateIndex.value].items; // 改用 itineraryState
+                items.push(newItem);
+                
+                // 根據時間排序 (空的 startTime 會被排到最後)
+                items.sort((a, b) => (a.startTime || '99:99').localeCompare(b.startTime || '99:99'));
+
+
+                // 清空並關閉 (只有在成功新增後才關閉)
+                Object.assign(newItineraryItem, { name: '', address: '', startTime: '12:00', note: '' });
+                showItineraryModal.value = false;
+            };
+
+            // 編輯行程狀態
+            const editingItineraryItem = reactive({
+                dayIndex: -1, 
+                originalId: null, 
+                name: '',
+                address: '',
+                category: 'viewpoint', 
+                startTime: '12:00',
+                note: '',
+            });
+
+            // 開啟編輯 Modal
+            const editItem = (item) => {
+                // 1. 確保所有其他 Modal 關閉
+                showShoppingModal.value = false;
+                showExpenseModal.value = false;
+                showItineraryModal.value = false;
+                
+                // 2. 填充資料
+                const dayIndex = selectedDateIndex.value;
+                Object.assign(editingItineraryItem, {
+                    dayIndex: dayIndex,
+                    originalId: item.id,
+                    name: item.name,
+                    address: item.address || '',
+                    category: item.category,
+                    startTime: item.startTime || '12:00',
+                    note: item.note || '', 
+                });
+                // 3. 開啟編輯視窗
+                showEditItineraryModal.value = true;
+            };
+            
+            // 儲存編輯
+            const saveEditItineraryItem = () => {
+                if (!editingItineraryItem.name) {
+                    alert('請輸入行程名稱');
+                    return;
+                }
+
+                const dayItems = itineraryState[editingItineraryItem.dayIndex].items; // 改用 itineraryState
+                const originalItem = dayItems.find(item => item.id === editingItineraryItem.originalId);
+
+                if (originalItem) {
+                    // 更新原始項目的屬性
+                    originalItem.name = editingItineraryItem.name;
+                    originalItem.address = editingItineraryItem.address;
+                    originalItem.category = editingItineraryItem.category;
+                    originalItem.startTime = editingItineraryItem.startTime;
+                    originalItem.note = editingItineraryItem.note;
+                    
+                    // 重新排序該天的項目
+                    dayItems.sort((a, b) => (a.startTime || '99:99').localeCompare(b.startTime || '99:99'));
+                }
+
+                showEditItineraryModal.value = false;
+            };
+
+
+            // 刪除行程項目
+            const deleteItem = (id) => {
+                 if (confirm('確定要刪除這個行程項目嗎？此操作無法復原。')) {
+                    const items = itineraryState[selectedDateIndex.value].items; // 改用 itineraryState
+                    const index = items.findIndex(item => item.id === id);
+                    if (index !== -1) {
+                        items.splice(index, 1);
+                    }
+                }
+            };
+
+            // 總花費計算
+            const totalExpensesJPY = computed(() => {
+                // 過濾掉機票 (TWD) 並計算日幣總和
+                return expenses.value
+                    .filter(exp => exp.name.indexOf('(TWD)') === -1) // 過濾所有 TWD 項目
+                    .reduce((sum, exp) => sum + exp.amount, 0);
+            });
+            
+            const totalExpensesTWD = computed(() => {
+                 // 機票 TWD + (日幣總和 * 匯率)
+                const planeTicketTWD = expenses.value
+                    .filter(exp => exp.name === '機票 (TWD)')
+                    .reduce((sum, exp) => sum + exp.amount, 0);
+
+                return Math.round(planeTicketTWD + (totalExpensesJPY.value * exchangeRate));
+            });
+            
+            // --- 輔助函式 ---
+
+            const formatNumber = (num) => {
+                // 確保輸入是數字，並格式化為帶有千位分隔符的字串
+                if (typeof num !== 'number') num = Number(num) || 0;
+                return num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+            };
+
+            const getWeatherIcon = (condition) => {
+                const map = {
+                    sunny: 'fa-solid fa-sun text-yellow-500',
+                    cloudy: 'fa-solid fa-cloud text-slate-400',
+                    rain: 'fa-solid fa-cloud-showers-heavy text-blue-500',
+                    snow: 'fa-solid fa-snowflake text-cyan-500'
+                };
+                return map[condition] || 'fa-solid fa-question-circle text-slate-300';
+            };
+            
+            const getWeatherDescription = (condition) => {
+                const map = {
+                    sunny: '晴朗/乾燥',
+                    cloudy: '多雲/陰天',
+                    rain: '有雨/濕滑',
+                    snow: '下雪/低溫'
+                };
+                return map[condition] || '天氣資訊未知';
+            };
+
+            const getCategoryColor = (category) => {
+                const map = {
+                    transport: 'bg-green-500',
+                    stay: 'bg-red-500',
+                    food: 'bg-orange-500',
+                    viewpoint: 'bg-blue-500',
+                    shopping: 'bg-pink-500',
+                    ticket: 'bg-deep-purple',
+                    other: 'bg-slate-500',
+                    plane: 'bg-green-700' 
+                };
+                return map[category] || 'bg-slate-400';
+            };
+
+            const getCategoryIcon = (category) => {
+                const map = {
+                    transport: 'fa-solid fa-route',
+                    stay: 'fa-solid fa-bed',
+                    food: 'fa-solid fa-utensils',
+                    viewpoint: 'fa-solid fa-mountain-sun',
+                    shopping: 'fa-solid fa-cart-shopping',
+                    ticket: 'fa-solid fa-ticket',
+                    other: 'fa-solid fa-circle-dot',
+                    plane: 'fa-solid fa-plane' 
+                };
+                return map[category] || 'fa-solid fa-circle-question';
+            };
+            
+            const getCategoryLabel = (category) => {
+                const map = {
+                    transport: '交通',
+                    stay: '住宿',
+                    food: '飲食',
+                    viewpoint: '景點',
+                    shopping: '購物',
+                    ticket: '門票',
+                    other: '其他',
+                };
+                return map[category] || '未知';
+            };
+            
+            const getTransportIcon = (type) => {
+                const map = {
+                    walk: 'fa-solid fa-person-walking',
+                    car: 'fa-solid fa-car',
+                    train: 'fa-solid fa-train-subway',
+                    subway: 'fa-solid fa-train-subway',
+                    bus: 'fa-solid fa-bus-simple',
+                    plane: 'fa-solid fa-plane'
+                };
+                return map[type] || 'fa-solid fa-arrow-right';
+            };
+            
+            const openMap = (query) => {
+                // 使用 Google Maps 搜尋
+                const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+                window.open(url, '_blank');
+            };
+            
+            const openMapDirections = (startItem, endItem) => {
+                // Google Maps 導航連結
+                const start = startItem.address || startItem.name;
+                const end = endItem.address || endItem.name;
+                const travelMode = endItem.transportType === 'car' ? 'driving' : 'transit';
+                const url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(start)}&destination=${encodeURIComponent(end)}&travelmode=${travelMode}`;
+                window.open(url, '_blank');
+            };
+            
+            // FAB 按鈕點擊處理
+            const handleAddClick = () => {
+                // 1. 確保所有 Modal 預設關閉
+                showShoppingModal.value = false;
+                showExpenseModal.value = false;
+                showItineraryModal.value = false;
+                showEditItineraryModal.value = false; // <--- 確保編輯 Modal 也關閉
+                
+                // 2. 根據目前頁籤開啟對應的 Modal
+                if (currentTab.value === 'itinerary') {
+                    showItineraryModal.value = true;
+                } else if (currentTab.value === 'shopping') {
+                    showShoppingModal.value = true;
+                } else if (currentTab.value === 'expenses') {
+                    showExpenseModal.value = true;
+                }
+            };
+
+            return {
+                currentTab,
+                selectedDateIndex,
+                dates,
+                currentItinerary,
+                weatherData,
+                hotels,
+                
+                // Modal 狀態 
+                showShoppingModal,
+                showExpenseModal,
+                showItineraryModal,
+                showEditItineraryModal, 
+                
+                // 購物清單
+                shoppingList,
+                newShoppingItem,
+                addShoppingItem,
+                removeShoppingItem,
+                handleImageUpload,
+
+                // 記帳
+                expenses,
+                newExpense,
+                addExpense,
+                removeExpense,
+                totalExpensesJPY,
+                totalExpensesTWD,
+
+                // 行程新增/刪除/編輯
+                newItineraryItem,
+                addItineraryItem,
+                deleteItem, 
+                editingItineraryItem, 
+                editItem, 
+                saveEditItineraryItem, 
+
+                // 匯率
+                currencyInput,
+                currencyResult,
+                calculateCurrency,
+
+                // 輔助函式
+                formatNumber,
+                getWeatherIcon,
+                getWeatherDescription,
+                getCategoryColor,
+                getCategoryIcon,
+                getCategoryLabel,
+                getTransportIcon,
+                openMap,
+                openMapDirections,
+                handleAddClick,
+            };
+        }
+    }).mount('#app');
+</script>
