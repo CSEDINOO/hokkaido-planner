@@ -188,7 +188,7 @@
         <div v-if="currentTab === 'itinerary'" class="animate-fade-in">
             
             <div class="flex overflow-x-auto hide-scrollbar space-x-3 pb-4 mb-2 snap-x px-1 sticky date-selector-sticky pt-1 -mx-4 px-4">
-                <div v-for="(day, index) in dates" :key="index" 
+                <div v-for="(day, index) in dates" :key="day.id" 
                      @click="selectedDateIndex = index"
                      class="snap-center flex-shrink-0 w-[58px] h-[68px] rounded-xl flex flex-col items-center justify-center cursor-pointer transition-all duration-300 border-2 shadow-sm"
                      :class="selectedDateIndex === index ?
@@ -559,537 +559,107 @@ rounded-xl p-3 text-sm text-slate-600 outline-none">
 </div>
 
 <script>
-    const { createApp, ref, computed, reactive } = Vue;
+    const { createApp, ref, computed, reactive, watch } = Vue;
 
-    // --- 範例資料 (已更新為 1/2-1/6 行程) ---
-    const itineraryData = [
+    // --- 輔助函式：Local Storage 存取 ---
+    const loadData = (key, defaultData) => {
+        try {
+            const stored = localStorage.getItem(key);
+            if (stored) {
+                const parsed = JSON.parse(stored);
+                // 確保 loaded itinerary item 包含 isNoteExpanded 屬性，如果從舊的 storage 載入
+                if (key === 'itineraryState') {
+                    parsed.forEach(day => {
+                        day.items.forEach(item => {
+                            if (typeof item.isNoteExpanded === 'undefined') {
+                                item.isNoteExpanded = false;
+                            }
+                        });
+                    });
+                }
+                return parsed;
+            }
+        } catch (e) {
+            console.error(`無法從 Local Storage 載入資料 (${key}):`, e);
+            // 如果載入失敗，會使用預設值
+        }
+        // 確保返回深拷貝，避免修改到預設常數
+        return JSON.parse(JSON.stringify(defaultData)); 
+    };
+
+    const saveData = (key, data) => {
+        try {
+            localStorage.setItem(key, JSON.stringify(data));
+        } catch (e) {
+            console.error(`無法儲存資料到 Local Storage (${key}):`, e);
+        }
+    };
+    // --- 預設資料 (只用於第一次載入時) ---
+    const defaultItineraryData = [
         // Day 1: 01/02 (台灣→函館)
         {
             id: 1, date: '01/02', hasCar: false, tollFee: 0,
             items: [
-                { id: 101, startTime: '06:45', category: 'transport', name: '桃園第二航廈集合', address: 'Taoyuan International Airport Terminal 2', note: '虎航 IT236', travelTime: '報到', transportType: 'plane', hours: '登機時間' },
-                { id: 102, startTime: '11:10', category: 'transport', name: '抵達函館機場 (HKD)', address: 'Hakodate Airport', note: '領取行李', travelTime: '飛行', transportType: 'plane', hours: '出關時間' },
-                { id: 103, startTime: '12:30', category: 'stay', name: '函館東急stay 早市飯店 寄放行李', address: 'Tokyu Stay Hakodate Asaichi', note: 'Check-in時間: 15:00', travelTime: '約 30 分鐘', transportType: 'bus' , hours: '寄放時間'},
-                { id: 104, startTime: '13:20', category: 'food', name: '午餐', address: '', note: '依現場決定', travelTime: '步行', transportType: 'walk', hours: '1小時' },
-                { id: 105, startTime: '14:30', category: 'shopping', name: '金森紅磚倉庫', address: 'Kanemori Red Brick Warehouse', note: '', travelTime: '步行約 10 分鐘', transportType: 'walk', hours: '1.5小時' },
-                { id: 106, startTime: '15:40', category: 'viewpoint', name: '函館元町-八幡坂', address: 'Hachimanzaka Slope', note: '元町教堂群可一併參觀', travelTime: '步行約 15 分鐘', transportType: 'walk', hours: '30分' },
-                { id: 107, startTime: '16:10', category: 'viewpoint', name: '舊函館公民會所', address: 'Old Public Hall of Hakodate Ward', note: '', travelTime: '步行約 5 分鐘', transportType: 'walk', hours: '30分' },
-                { id: 108, startTime: '17:00', category: 'viewpoint', name: '函館山夜景', address: 'Mount Hakodate', note: '纜車來回票價', travelTime: '公車或纜車', transportType: 'bus', hours: '2小時' },
-                { id: 109, startTime: '19:00', category: 'transport', name: '下山', address: 'Mount Hakodate', note: '', travelTime: '20分', transportType: 'bus', hours: '預計' },
-                { id: 110, startTime: '20:00', category: 'food', name: '晚餐/外帶小丑漢堡', address: '', note: '試試當地限定口味', travelTime: '步行', transportType: 'walk', hours: '1小時' }
+                { id: 101, startTime: '06:45', category: 'transport', name: '桃園第二航廈集合', address: 'Taoyuan International Airport Terminal 2', note: '虎航 IT236', travelTime: '報到', transportType: 'plane', hours: '登機時間', isNoteExpanded: false },
+                { id: 102, startTime: '11:10', category: 'transport', name: '抵達函館機場 (HKD)', address: 'Hakodate Airport', note: '領取行李', travelTime: '飛行', transportType: 'plane', hours: '出關時間', isNoteExpanded: false },
+                { id: 103, startTime: '12:30', category: 'stay', name: '函館東急stay 早市飯店 寄放行李', address: 'Tokyu Stay Hakodate Asaichi', note: 'Check-in時間: 15:00', travelTime: '約 30 分鐘', transportType: 'bus' , hours: '寄放時間', isNoteExpanded: false},
+                { id: 104, startTime: '13:20', category: 'food', name: '午餐', address: '', note: '依現場決定', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 105, startTime: '14:30', category: 'shopping', name: '金森紅磚倉庫', address: 'Kanemori Red Brick Warehouse', note: '', travelTime: '步行約 10 分鐘', transportType: 'walk', hours: '1.5小時', isNoteExpanded: false },
+                { id: 106, startTime: '15:40', category: 'viewpoint', name: '函館元町-八幡坂', address: 'Hachimanzaka Slope', note: '元町教堂群可一併參觀', travelTime: '步行約 15 分鐘', transportType: 'walk', hours: '30分', isNoteExpanded: false },
+                { id: 107, startTime: '16:10', category: 'viewpoint', name: '舊函館公民會所', address: 'Old Public Hall of Hakodate Ward', note: '', travelTime: '步行約 5 分鐘', transportType: 'walk', hours: '30分', isNoteExpanded: false },
+                { id: 108, startTime: '17:00', category: 'viewpoint', name: '函館山夜景', address: 'Mount Hakodate', note: '纜車來回票價', travelTime: '公車或纜車', transportType: 'bus', hours: '2小時', isNoteExpanded: false },
+                { id: 109, startTime: '19:00', category: 'transport', name: '下山', address: 'Mount Hakodate', note: '', travelTime: '20分', transportType: 'bus', hours: '預計', isNoteExpanded: false },
+                { id: 110, startTime: '20:00', category: 'food', name: '晚餐/外帶小丑漢堡', address: '', note: '試試當地限定口味', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false }
             ]
         },
         // Day 2: 01/03 (函館)
         {
             id: 2, date: '01/03', hasCar: false, tollFee: 0,
             items: [
-                { id: 201, startTime: '10:00', category: 'food', name: '早餐', address: '飯店內或附近', note: '飯店包含早市飯店燈之湯', travelTime: '', transportType: 'walk', hours: '1小時' },
-                { id: 202, startTime: '12:00', category: 'food', name: '函館朝市', address: 'Hakodate Asaichi', note: '午餐可在朝市解決，海鮮丼', travelTime: '步行', transportType: 'walk', hours: '1.5小時' },
-                { id: 203, startTime: '13:30', category: 'viewpoint', name: '五稜郭公園', address: 'Goryokaku Park', note: '上展望台看星形全景', travelTime: '路面電車', transportType: 'train', hours: '2小時' },
-                { id: 204, startTime: '16:00', category: 'transport', name: '前往札幌', address: '搭乘JR或新幹線', note: '需劃位，約 4 小時車程', travelTime: '約 4 小時', transportType: 'train', hours: '車程' },
-                { id: 205, startTime: '20:30', category: 'stay', name: 'Check-in: 札幌薄野舒適', address: 'Comfort Hotel Sapporo Susukino', note: '預計抵達札幌時間', travelTime: '步行或地鐵', transportType: 'walk', hours: '30分' },
-                { id: 206, startTime: '21:30', category: 'food', name: '宵夜/晚餐', address: '薄野周邊', note: '居酒屋或拉麵', travelTime: '步行', transportType: 'walk', hours: '1小時' }
+                { id: 201, startTime: '10:00', category: 'food', name: '早餐', address: '飯店內或附近', note: '飯店包含早市飯店燈之湯', travelTime: '', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 202, startTime: '12:00', category: 'food', name: '函館朝市', address: 'Hakodate Asaichi', note: '午餐可在朝市解決，海鮮丼', travelTime: '步行', transportType: 'walk', hours: '1.5小時', isNoteExpanded: false },
+                { id: 203, startTime: '13:30', category: 'viewpoint', name: '五稜郭公園', address: 'Goryokaku Park', note: '上展望台看星形全景', travelTime: '路面電車', transportType: 'train', hours: '2小時', isNoteExpanded: false },
+                { id: 204, startTime: '16:00', category: 'transport', name: '前往札幌', address: '搭乘JR或新幹線', note: '需劃位，約 4 小時車程', travelTime: '約 4 小時', transportType: 'train', hours: '車程', isNoteExpanded: false },
+                { id: 205, startTime: '20:30', category: 'stay', name: 'Check-in: 札幌薄野舒適', address: 'Comfort Hotel Sapporo Susukino', note: '預計抵達札幌時間', travelTime: '步行或地鐵', transportType: 'walk', hours: '30分', isNoteExpanded: false },
+                { id: 206, startTime: '21:30', category: 'food', name: '宵夜/晚餐', address: '薄野周邊', note: '居酒屋或拉麵', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false }
             ]
         },
         // Day 3: 01/04 (札幌)
         {
             id: 3, date: '01/04', hasCar: false, tollFee: 0,
             items: [
-                { id: 301, startTime: '09:00', category: 'food', name: '早餐 (二條市場吃海鮮)', address: '二条市場', note: '早起去吃新鮮海鮮', travelTime: '步行', transportType: 'walk', hours: '1小時' },
-                { id: 302, startTime: '10:00', category: 'viewpoint', name: '北海道神宮 (円山公園站)', address: 'Hokkaido Jingu', note: '參拜祈福', travelTime: '地鐵', transportType: 'subway', hours: '1.5小時' },
-                { id: 303, startTime: '12:00', category: 'food', name: '円山區周邊午餐', address: '円山公園周邊', note: '可找特色咖啡廳', travelTime: '步行', transportType: 'walk', hours: '1小時' },
-                { id: 304, startTime: '13:00', category: 'viewpoint', name: '圓山動物園 (円山公園站)', address: 'Maruyama Zoo', note: '觀賞動物', travelTime: '步行', transportType: 'walk', hours: '2小時' },
-                { id: 305, startTime: '15:30', category: 'shopping', name: '白色戀人公園', address: 'Shiroi Koibito Park', note: '拍照及購買伴手禮', travelTime: '地鐵轉公車', transportType: 'bus', hours: '1.5小時' },
-                { id: 306, startTime: '18:00', category: 'food', name: '狸小路商店街 (湯咖哩)', address: 'Tanukikoji Shopping Street', note: '狸小路逛街兼吃湯咖哩', travelTime: '地鐵', transportType: 'subway', hours: '2小時' },
-                { id: 307, startTime: '20:00', category: 'viewpoint', name: '大通公園', address: 'Odori Park', note: '散步，看札幌電視塔夜景', travelTime: '步行', transportType: 'walk', hours: '1小時' }
+                { id: 301, startTime: '09:00', category: 'food', name: '早餐 (二條市場吃海鮮)', address: '二条市場', note: '早起去吃新鮮海鮮', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 302, startTime: '10:00', category: 'viewpoint', name: '北海道神宮 (円山公園站)', address: 'Hokkaido Jingu', note: '參拜祈福', travelTime: '地鐵', transportType: 'subway', hours: '1.5小時', isNoteExpanded: false },
+                { id: 303, startTime: '12:00', category: 'food', name: '円山區周邊午餐', address: '円山公園周邊', note: '可找特色咖啡廳', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 304, startTime: '13:00', category: 'viewpoint', name: '圓山動物園 (円山公園站)', address: 'Maruyama Zoo', note: '觀賞動物', travelTime: '步行', transportType: 'walk', hours: '2小時', isNoteExpanded: false },
+                { id: 305, startTime: '15:30', category: 'shopping', name: '白色戀人公園', address: 'Shiroi Koibito Park', note: '拍照及購買伴手禮', travelTime: '地鐵轉公車', transportType: 'bus', hours: '1.5小時', isNoteExpanded: false },
+                { id: 306, startTime: '18:00', category: 'food', name: '狸小路商店街 (湯咖哩)', address: 'Tanukikoji Shopping Street', note: '狸小路逛街兼吃湯咖哩', travelTime: '地鐵', transportType: 'subway', hours: '2小時', isNoteExpanded: false },
+                { id: 307, startTime: '20:00', category: 'viewpoint', name: '大通公園', address: 'Odori Park', note: '散步，看札幌電視塔夜景', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false }
             ]
         },
         // Day 4: 01/05 (滑雪一日遊)
         {
             id: 4, date: '01/05', hasCar: false, tollFee: 0,
             items: [
-                { id: 401, startTime: '09:00', category: 'viewpoint', name: '滑雪一日遊', address: '待定滑雪場 (如: 札幌手稻)', note: '租借裝備，準備滑雪', travelTime: '巴士接送', transportType: 'bus', hours: '全日' },
-                { id: 402, startTime: '12:00', category: 'food', name: '午餐', address: '滑雪場內', note: '', travelTime: '', transportType: 'walk', hours: '1小時' },
-                { id: 403, startTime: '19:00', category: 'transport', name: '返回札幌車站北口', address: 'Sapporo Station North Exit', note: '滑雪場接駁車', travelTime: '接駁車', transportType: 'bus', hours: '1小時' },
-                { id: 404, startTime: '20:00', category: 'food', name: '晚餐', address: '札幌車站周邊', note: '', travelTime: '步行', transportType: 'walk', hours: '1小時' }
+                { id: 401, startTime: '09:00', category: 'viewpoint', name: '滑雪一日遊', address: '待定滑雪場 (如: 札幌手稻)', note: '租借裝備，準備滑雪', travelTime: '巴士接送', transportType: 'bus', hours: '全日', isNoteExpanded: false },
+                { id: 402, startTime: '12:00', category: 'food', name: '午餐', address: '滑雪場內', note: '', travelTime: '', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 403, startTime: '19:00', category: 'transport', name: '返回札幌車站北口', address: 'Sapporo Station North Exit', note: '滑雪場接駁車', travelTime: '接駁車', transportType: 'bus', hours: '1小時', isNoteExpanded: false },
+                { id: 404, startTime: '20:00', category: 'food', name: '晚餐', address: '札幌車站周邊', note: '', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false }
             ]
         },
         // Day 5: 01/06 (札幌→台灣)
         {
             id: 5, date: '01/06', hasCar: false, tollFee: 0,
             items: [
-                { id: 501, startTime: '09:00', category: 'food', name: '早餐', address: '飯店內或附近', note: '', travelTime: '', transportType: 'walk', hours: '1小時' },
-                { id: 502, startTime: '11:00', category: 'viewpoint', name: '北海道大學', address: 'Hokkaido University', note: '參觀美麗的校園', travelTime: '步行', transportType: 'walk', hours: '1小時' },
-                { id: 503, startTime: '12:30', category: 'food', name: '場外市場吃好吃的', address: 'Sapporo Central Wholesale Market Outer Market', note: '最後一頓海鮮', travelTime: '地鐵', transportType: 'subway', hours: '1.5小時' },
-                { id: 504, startTime: '14:30', category: 'transport', name: '前往札幌新千歲機場逛街', address: 'New Chitose Airport (CTS)', note: '預留時間逛機場商店街', travelTime: 'JR快速列車', transportType: 'train', hours: '1小時' },
-                { id: 505, startTime: '18:40', category: 'transport', name: '新千歲機場起飛回台', address: 'New Chitose Airport (CTS)', note: '虎航 IT237', travelTime: '報到', transportType: 'plane', hours: '登機時間' },
-                { id: 506, startTime: '22:15', category: 'transport', name: '抵達桃園第二航廈', address: 'Taoyuan International Airport Terminal 2', note: '旅程結束', travelTime: '飛行', transportType: 'plane', hours: '預計' }
+                { id: 501, startTime: '09:00', category: 'food', name: '早餐', address: '飯店內或附近', note: '', travelTime: '', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 502, startTime: '11:00', category: 'viewpoint', name: '北海道大學', address: 'Hokkaido University', note: '參觀美麗的校園', travelTime: '步行', transportType: 'walk', hours: '1小時', isNoteExpanded: false },
+                { id: 503, startTime: '12:30', category: 'food', name: '場外市場吃好吃的', address: 'Sapporo Central Wholesale Market Outer Market', note: '最後一頓海鮮', travelTime: '地鐵', transportType: 'subway', hours: '1.5小時', isNoteExpanded: false },
+                { id: 504, startTime: '14:30', category: 'transport', name: '前往札幌新千歲機場逛街', address: 'New Chitose Airport (CTS)', note: '預留時間逛機場商店街', travelTime: 'JR快速列車', transportType: 'train', hours: '1小時', isNoteExpanded: false },
+                { id: 505, startTime: '18:40', category: 'transport', name: '新千歲機場起飛回台', address: 'New Chitose Airport (CTS)', note: '虎航 IT237', travelTime: '報到', transportType: 'plane', hours: '登機時間', isNoteExpanded: false },
+                { id: 506, startTime: '22:15', category: 'transport', name: '抵達桃園第二航廈', address: 'Taoyuan International Airport Terminal 2', note: '旅程結束', travelTime: '飛行', transportType: 'plane', hours: '預計', isNoteExpanded: false }
             ]
         }
     ];
 
     const weatherData = [
-        { condition: 'snow', temp: '-2/5', feel: 1 },
-        { condition: 'snow', temp: '0/8', feel: 3 },
-        { condition: 'cloudy', temp: '1/10', feel: 5 },
-        { condition: 'snow', temp: '-1/5', feel: 0 },
-        { condition: 'cloudy', temp: '0/7', feel: 2 }
-    ];
-
-    const expensesData = [
-        { name: '機票 (TWD)', date: '2025-11-01', amount: 35000, category: 'transport', payment: 'card' },
-        { name: 'JR Pass 三日券', date: '2026-01-02', amount: 15000, category: 'ticket', payment: 'cash' },
-        { name: '湯咖哩午餐', date: '2026-01-04', amount: 3200, category: 'food', payment: 'cash' },
-        { name: '函館東急stay (2晚)', date: '2025-12-05', amount: 55000, category: 'stay', payment: 'card' },
-        { name: '札幌薄野舒適 (3晚)', date: '2025-12-05', amount: 75000, category: 'stay', payment: 'card' },
-        { name: '小丑漢堡晚餐', date: '2026-01-02', amount: 2500, category: 'food', payment: 'cash' },
-    ];
-    
-    // 將所有 note 預設為收合
-    itineraryData.forEach(day => {
-        day.items.forEach(item => {
-            item.isNoteExpanded = false;
-        });
-    });
-
-    createApp({
-        setup() {
-            const currentTab = ref('itinerary');
-            const selectedDateIndex = ref(0);
-            
-            // Modal 狀態
-            const showShoppingModal = ref(false);
-            const showExpenseModal = ref(false);
-            const showItineraryModal = ref(false); 
-            const showEditItineraryModal = ref(false); 
-
-            const currencyInput = ref(1000);
-            const exchangeRate = 0.215; 
-            
-            // 購物清單 (已清空)
-            const shoppingList = ref([]);
-
-            const expenses = ref(expensesData);
-
-            // 匯率換算
-            const calculateCurrency = () => {};
-
-            const currencyResult = computed(() => {
-                if (currencyInput.value) {
-                    return formatNumber(currencyInput.value * exchangeRate);
-                }
-                return '0.00';
-            });
-            
-            // 記帳相關
-            const newExpense = reactive({
-                date: new Date().toISOString().slice(0, 10),
-                category: 'food',
-                name: '',
-                amount: null,
-                payment: 'cash'
-            });
-
-            const addExpense = () => {
-                if (!newExpense.name || !newExpense.amount) {
-                    alert('請填寫名稱與金額');
-                    return;
-                }
-                expenses.value.push({
-                    name: newExpense.name,
-                    date: newExpense.date,
-                    amount: Number(newExpense.amount),
-                    category: newExpense.category,
-                    payment: newExpense.payment
-                });
-                
-                // 重設表單並關閉
-                Object.assign(newExpense, {
-                    name: '', amount: null, date: new Date().toISOString().slice(0, 10)
-                });
-                showExpenseModal.value = false;
-            };
-
-            const removeExpense = (index) => {
-                expenses.value.splice(index, 1);
-            };
-
-            // 購物清單相關
-            const newShoppingItem = reactive({
-                name: '',
-                image: ''
-            });
-
-            const handleImageUpload = (event) => {
-                const file = event.target.files[0];
-                if (file) {
-                    const reader = new FileReader();
-                    reader.onload = (e) => {
-                        newShoppingItem.image = e.target.result;
-                    };
-                    reader.readAsDataURL(file);
-                }
-            };
-
-            const addShoppingItem = () => {
-                if (!newShoppingItem.name) {
-                    alert('請填寫商品名稱');
-                    return;
-                }
-                shoppingList.value.push({
-                    name: newShoppingItem.name,
-                    image: newShoppingItem.image
-                });
-                // 重設並關閉
-                Object.assign(newShoppingItem, { name: '', image: '' });
-                showShoppingModal.value = false;
-            };
-            
-            const removeShoppingItem = (index) => {
-                shoppingList.value.splice(index, 1);
-            };
-
-
-            // 行程相關
-            const dates = computed(() => {
-                // 使用 2026 年來計算星期幾
-                const list = itineraryData.map((day, index) => {
-                    // 使用 2026 作為年份基數
-                    const fullDateStr = `2026/${day.date}`; 
-                    const parts = day.date.split('/');
-                    // 使用 UTC 來避免創建 Date 物件時的時區偏移問題
-                    const dCorrect = new Date(Date.UTC(2026, parseInt(parts[0]) - 1, parseInt(parts[1])));
-
-                    return {
-                        ...day,
-                        dayNumber: index + 1,
-                        date: day.date.split('/')[1],
-                        weekday: ['日', '一', '二', '三', '四', '五', '六'][dCorrect.getUTCDay()]
-                    };
-                });
-                return list;
-            });
-
-            const currentItinerary = computed(() => {
-                return itineraryData[selectedDateIndex.value].items;
-            });
-
-            // 新增行程項目
-            const newItineraryItem = reactive({
-                name: '',
-                address: '',
-                category: 'viewpoint', 
-                startTime: '12:00', 
-                note: '', // 預設新增的也包含 note
-            });
-
-            const addItineraryItem = () => {
-                if (!newItineraryItem.name) {
-                    alert('請輸入行程名稱');
-                    return; 
-                }
-                
-                // 建立一個簡單的新項目
-                const newItem = {
-                    id: Date.now(), // 用時間戳記作為唯一 ID
-                    startTime: newItineraryItem.startTime || '', 
-                    category: newItineraryItem.category || 'viewpoint', 
-                    name: newItineraryItem.name,
-                    address: newItineraryItem.address,
-                    note: newItineraryItem.note,
-                    hours: '待定', // 預設值
-                    price: '待定', // 預設值
-                    travelTime: '',
-                    transportType: 'walk',
-                    isNoteExpanded: false
-                };
-                
-                // 加入到目前選中的日期
-                const items = itineraryData[selectedDateIndex.value].items;
-                items.push(newItem);
-                
-                // 根據時間排序 (空的 startTime 會被排到最後)
-                items.sort((a, b) => (a.startTime || '99:99').localeCompare(b.startTime || '99:99'));
-
-
-                // 清空並關閉 (只有在成功新增後才關閉)
-                Object.assign(newItineraryItem, { name: '', address: '', startTime: '12:00', note: '' });
-                showItineraryModal.value = false;
-            };
-
-            // 編輯行程狀態
-            const editingItineraryItem = reactive({
-                dayIndex: -1, 
-                originalId: null, 
-                name: '',
-                address: '',
-                category: 'viewpoint', 
-                startTime: '12:00',
-                note: '',
-            });
-
-            // 開啟編輯 Modal
-            const editItem = (item) => {
-                const dayIndex = selectedDateIndex.value;
-                Object.assign(editingItineraryItem, {
-                    dayIndex: dayIndex,
-                    originalId: item.id,
-                    name: item.name,
-                    address: item.address || '',
-                    category: item.category,
-                    startTime: item.startTime || '12:00',
-                    note: item.note || '', 
-                });
-                showEditItineraryModal.value = true;
-            };
-            
-            // 儲存編輯
-            const saveEditItineraryItem = () => {
-                if (!editingItineraryItem.name) {
-                    alert('請輸入行程名稱');
-                    return;
-                }
-
-                const dayItems = itineraryData[editingItineraryItem.dayIndex].items;
-                const originalItem = dayItems.find(item => item.id === editingItineraryItem.originalId);
-
-                if (originalItem) {
-                    // 更新原始項目的屬性
-                    originalItem.name = editingItineraryItem.name;
-                    originalItem.address = editingItineraryItem.address;
-                    originalItem.category = editingItineraryItem.category;
-                    originalItem.startTime = editingItineraryItem.startTime;
-                    originalItem.note = editingItineraryItem.note;
-                    
-                    // 重新排序該天的項目
-                    dayItems.sort((a, b) => (a.startTime || '99:99').localeCompare(b.startTime || '99:99'));
-                }
-
-                showEditItineraryModal.value = false;
-            };
-
-
-            // 刪除行程項目
-            const deleteItem = (id) => {
-                 if (confirm('確定要刪除這個行程項目嗎？此操作無法復原。')) {
-                    const items = itineraryData[selectedDateIndex.value].items;
-                    const index = items.findIndex(item => item.id === id);
-                    if (index !== -1) {
-                        items.splice(index, 1);
-                    }
-                }
-            };
-
-            // 總花費計算
-            const totalExpensesJPY = computed(() => {
-                // 過濾掉機票 (TWD) 並計算日幣總和
-                return expenses.value
-                    .filter(exp => exp.name.indexOf('(TWD)') === -1) // 過濾所有 TWD 項目
-                    .reduce((sum, exp) => sum + exp.amount, 0);
-            });
-            
-            const totalExpensesTWD = computed(() => {
-                 // 機票 TWD + (日幣總和 * 匯率)
-                const planeTicketTWD = expenses.value
-                    .filter(exp => exp.name === '機票 (TWD)')
-                    .reduce((sum, exp) => sum + exp.amount, 0);
-
-                return Math.round(planeTicketTWD + (totalExpensesJPY.value * exchangeRate));
-            });
-            
-            // 住宿資訊 (已更新)
-            const hotels = reactive([
-                { name: '函館東急stay 早市飯店 燈之湯', date: '1/2 - 1/3', address: '函館市大手町22-1', phone: '+81-138-24-1091' },
-                { name: '札幌薄野舒適', date: '1/3 - 1/6', address: '札幌市中央区南七条西1丁目', phone: '+81-11-530-3211' }
-            ]);
-
-            // --- 輔助函式 ---
-
-            const formatNumber = (num) => {
-                // 確保輸入是數字，並格式化為帶有千位分隔符的字串
-                if (typeof num !== 'number') num = Number(num) || 0;
-                return num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-            };
-
-            const getWeatherIcon = (condition) => {
-                const map = {
-                    sunny: 'fa-solid fa-sun text-yellow-500',
-                    cloudy: 'fa-solid fa-cloud text-slate-400',
-                    rain: 'fa-solid fa-cloud-showers-heavy text-blue-500',
-                    snow: 'fa-solid fa-snowflake text-cyan-500'
-                };
-                return map[condition] || 'fa-solid fa-question-circle text-slate-300';
-            };
-            
-            const getWeatherDescription = (condition) => {
-                const map = {
-                    sunny: '晴朗/乾燥',
-                    cloudy: '多雲/陰天',
-                    rain: '有雨/濕滑',
-                    snow: '下雪/低溫'
-                };
-                return map[condition] || '天氣資訊未知';
-            };
-
-            const getCategoryColor = (category) => {
-                const map = {
-                    transport: 'bg-green-500',
-                    stay: 'bg-red-500',
-                    food: 'bg-orange-500',
-                    viewpoint: 'bg-blue-500',
-                    shopping: 'bg-pink-500',
-                    ticket: 'bg-deep-purple',
-                    other: 'bg-slate-500',
-                    plane: 'bg-green-700' 
-                };
-                return map[category] || 'bg-slate-400';
-            };
-
-            const getCategoryIcon = (category) => {
-                const map = {
-                    transport: 'fa-solid fa-route',
-                    stay: 'fa-solid fa-bed',
-                    food: 'fa-solid fa-utensils',
-                    viewpoint: 'fa-solid fa-mountain-sun',
-                    shopping: 'fa-solid fa-cart-shopping',
-                    ticket: 'fa-solid fa-ticket',
-                    other: 'fa-solid fa-circle-dot',
-                    plane: 'fa-solid fa-plane' 
-                };
-                return map[category] || 'fa-solid fa-circle-question';
-            };
-            
-            const getCategoryLabel = (category) => {
-                const map = {
-                    transport: '交通',
-                    stay: '住宿',
-                    food: '飲食',
-                    viewpoint: '景點',
-                    shopping: '購物',
-                    ticket: '門票',
-                    other: '其他',
-                };
-                return map[category] || '未知';
-            };
-            
-            const getTransportIcon = (type) => {
-                const map = {
-                    walk: 'fa-solid fa-person-walking',
-                    car: 'fa-solid fa-car',
-                    train: 'fa-solid fa-train-subway',
-                    subway: 'fa-solid fa-train-subway',
-                    bus: 'fa-solid fa-bus-simple',
-                    plane: 'fa-solid fa-plane'
-                };
-                return map[type] || 'fa-solid fa-arrow-right';
-            };
-            
-            const openMap = (query) => {
-                // 使用 Google Maps 搜尋
-                const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
-                window.open(url, '_blank');
-            };
-            
-            const openMapDirections = (startItem, endItem) => {
-                // Google Maps 導航連結
-                const start = startItem.address || startItem.name;
-                const end = endItem.address || endItem.name;
-                const travelMode = endItem.transportType === 'car' ? 'driving' : 'transit';
-                const url = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(start)}&destination=${encodeURIComponent(end)}&travelmode=${travelMode}`;
-                window.open(url, '_blank');
-            };
-            
-            // 行程排序功能 (上移/下移)
-            // 由於用戶要求移除，此處功能代碼保留但不被按鈕調用
-            // const moveItineraryItem = (id, direction) => {
-            //     const items = itineraryData[selectedDateIndex.value].items;
-            //     const index = items.findIndex(item => item.id === id);
-            //     if (index === -1) return;
-
-            //     const newIndex = index + direction;
-            //     if (newIndex >= 0 && newIndex < items.length) {
-            //         const [removed] = items.splice(index, 1);
-            //         items.splice(newIndex, 0, removed);
-            //     }
-            // };
-
-            // const moveItineraryUp = (id) => moveItineraryItem(id, -1);
-            // const moveItineraryDown = (id) => moveItineraryItem(id, 1);
-            
-            // FAB 按鈕點擊處理
-            const handleAddClick = () => {
-                // 1. 確保所有 Modal 預設關閉
-                showShoppingModal.value = false;
-                showExpenseModal.value = false;
-                showItineraryModal.value = false;
-                showEditItineraryModal.value = false; 
-                
-                // 2. 根據目前頁籤開啟對應的 Modal
-                if (currentTab.value === 'itinerary') {
-                    showItineraryModal.value = true;
-                } else if (currentTab.value === 'shopping') {
-                    showShoppingModal.value = true;
-                } else if (currentTab.value === 'expenses') {
-                    showExpenseModal.value = true;
-                }
-            };
-
-            return {
-                currentTab,
-                selectedDateIndex,
-                dates,
-                currentItinerary,
-                weatherData,
-                hotels,
-                
-                // Modal 狀態 
-                showShoppingModal,
-                showExpenseModal,
-                showItineraryModal,
-                showEditItineraryModal, 
-                
-                // 購物清單
-                shoppingList,
-                newShoppingItem,
-                addShoppingItem,
-                removeShoppingItem,
-                handleImageUpload,
-
-                // 記帳
-                expenses,
-                newExpense,
-                addExpense,
-                removeExpense,
-                totalExpensesJPY,
-                totalExpensesTWD,
-
-                // 行程新增/刪除/編輯
-                newItineraryItem,
-                addItineraryItem,
-                deleteItem, 
-                editingItineraryItem, 
-                editItem, 
-                saveEditItineraryItem, 
-
-                // 匯率
-                currencyInput,
-                currencyResult,
-                calculateCurrency,
-
-                // 輔助函式
-                formatNumber,
-                getWeatherIcon,
-                getWeatherDescription,
-                getCategoryColor,
-                getCategoryIcon,
-                getCategoryLabel,
-                getTransportIcon,
-                openMap,
-                openMapDirections,
-                // moveItineraryUp, // 移除導出
-                // moveItineraryDown, // 移除導出
-                handleAddClick,
-            };
-        }
-    }).mount('#app');
-</script>
+        { condition: 'snow', temp: '-2/
